@@ -37,7 +37,7 @@ export default function ModelPlan() {
             <li>Video alone can't see the 3D zone well. Use TrackMan locations to label the clips, then have the model learn from the video.</li>
             <li>The most useful output is the <b>framing effect</b>: how often a pitch at the same spot gets called a strike for this catcher compared with average.</li>
             <li>Expect a few thousand labeled pitches before the calls are reliable. Logging starts in the Zone Game now, so that data is building from day one.</li>
-            <li>Get TrackMan CSV exports from each bullpen session. That's the one thing to set up with the 5 Tool data team.</li>
+            <li>Get TrackMan CSV exports from each bullpen session.</li>
           </ul>
         </div>
       </div>

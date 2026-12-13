@@ -1,10 +1,15 @@
-// Cloudflare Workers config: serves the built site from dist/.
+// Cloudflare Workers config: serves the built site from dist/ and the shared-data API under /api (worker/index.ts).
 // "single-page-application" sends unknown paths (/zone, /review?clip=…) to index.html so React Router handles them.
 {
   "name": "catcher-dash",
+  "main": "worker/index.ts",
   "compatibility_date": "2025-09-01",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
-  }
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // Shared storage for records and uploaded video. Don't rename or remove these once there is real data in them.
+  "durable_objects": { "bindings": [{ "name": "LAB", "class_name": "CatcherLab" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CatcherLab"] }]
 }

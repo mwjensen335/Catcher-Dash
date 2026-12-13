@@ -10,6 +10,8 @@ const PATHS: Record<string, JSX.Element> = {
   review: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M10 9l5 3-5 3z" /></>,
   zone: <><rect x="6" y="4" width="12" height="16" /><path d="M10 4v16M14 4v16M6 9.3h12M6 14.6h12" /></>,
   block: <><path d="M4 18h16M7 18l5-12 5 12" /><circle cx="12" cy="15" r="1.5" /></>,
+  notes: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 8h6M9 12h6M9 16h3" /></>,
+  clock: <><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></>,
   person: <><circle cx="12" cy="8" r="4" /><path d="M4 21c1-4 4-6 8-6s7 2 8 6" /></>,
   model: <path d="M4 6h4v4H4zM16 4h4v4h-4zM16 16h4v4h-4zM8 8l8-2M8 8l8 10" />,
   target: <><circle cx="12" cy="12" r="8" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></>,

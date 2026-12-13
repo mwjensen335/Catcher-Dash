@@ -5,3 +5,7 @@ dist/
 .wrangler/
 *.log
 .DS_Store
+# Videos are uploaded through the app, never committed
+*.MOV
+*.mov
+*.mp4

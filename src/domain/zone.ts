@@ -31,7 +31,7 @@ export const REGION_LABEL: Record<Region, string> = {
 };
 
 /** Framing points: steal off the plate +2, keep the edge +1, lose a strike −2. */
-export function points(p: Pitch): number {
+export function points(p: Pick<Pitch, 'x' | 'y' | 'call'>): number {
   const r = region(p);
   if (r === 'shadowOut') return p.call === 'S' ? 2 : 0;
   if (r === 'edge') return p.call === 'S' ? 1 : -2;
@@ -72,8 +72,10 @@ export function parseCSV(text: string): string[][] {
   return rows;
 }
 
+type PitchRow = Pick<Pitch, 'x' | 'y' | 'call' | 'src'>;
+
 /** Reads a TrackMan session CSV and keeps only umpire-called pitches. */
-export function parseTrackman(text: string): { pitches: Pitch[]; rows: number } | { error: string } {
+export function parseTrackman(text: string): { pitches: PitchRow[]; rows: number } | { error: string } {
   const rows = parseCSV(text);
   const head = (rows.shift() || []).map((h) => h.trim());
   const iS = head.indexOf('PlateLocSide');
@@ -82,7 +84,7 @@ export function parseTrackman(text: string): { pitches: Pitch[]; rows: number } 
   if (iS < 0 || iH < 0 || iC < 0) {
     return { error: 'That file is missing PlateLocSide, PlateLocHeight or PitchCall. Export the full TrackMan session CSV.' };
   }
-  const pitches: Pitch[] = [];
+  const pitches: PitchRow[] = [];
   for (const r of rows) {
     const x = parseFloat(r[iS]);
     const y = parseFloat(r[iH]);

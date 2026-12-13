@@ -119,6 +119,25 @@ create table block_reps (
   created_at timestamptz not null default now()
 );
 
+-- ───────────── Session notes ─────────────
+create type session_type as enum ('Game', 'Live AB', 'Bullpen');
+
+-- What a catcher or coach thought, written after a session.
+create table session_notes (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references organizations on delete cascade,
+  catcher_id uuid not null references profiles,
+  author_id uuid not null references profiles,
+  session_type session_type not null,
+  session_date date not null default current_date,
+  context text not null default '',   -- opponent, pitcher, etc.
+  thoughts text not null,
+  went_well text not null default '',
+  work_on text not null default '',
+  created_at timestamptz not null default now()
+);
+create index on session_notes (org_id, catcher_id, session_date desc);
+
 -- ───────────── Access rules ─────────────
 create or replace function my_role(o uuid) returns org_role
 language sql stable security definer set search_path = public as $$
@@ -148,6 +167,7 @@ alter table clip_drawings enable row level security;
 alter table clip_scores   enable row level security;
 alter table pitches       enable row level security;
 alter table block_reps    enable row level security;
+alter table session_notes enable row level security;
 
 create policy "members see their orgs" on organizations for select using (my_role(id) is not null);
 create policy "see own profile" on profiles for select using (id = auth.uid()
@@ -177,6 +197,14 @@ create policy "view pitches" on pitches for select using (can_view_catcher(org_i
 create policy "staff log pitches" on pitches for all using (is_staff(org_id));
 create policy "view block reps" on block_reps for select using (can_view_catcher(org_id, catcher_id));
 create policy "staff log block reps" on block_reps for all using (is_staff(org_id));
+
+-- Session notes: visible like clips; catchers write about their own sessions, staff about anyone's. Authors change only their own.
+create policy "view session notes" on session_notes for select using (can_view_catcher(org_id, catcher_id));
+create policy "write session notes" on session_notes for insert with check (
+  author_id = auth.uid() and (is_staff(org_id) or (catcher_id = auth.uid() and my_role(org_id) = 'catcher')));
+create policy "edit own session notes" on session_notes for update using (author_id = auth.uid()) with check (
+  author_id = auth.uid() and (is_staff(org_id) or (catcher_id = auth.uid() and my_role(org_id) = 'catcher')));
+create policy "delete own session notes" on session_notes for delete using (author_id = auth.uid());
 
 -- New sign-ups get a profile row automatically.
 create or replace function handle_new_user() returns trigger

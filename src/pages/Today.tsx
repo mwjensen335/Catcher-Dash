@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { CatcherFilter } from '../components/CatcherSelect';
 import { Icon } from '../components/Icon';
+import { LessonPlanForm } from '../components/LessonPlanForm';
+import { RecapForm } from '../components/RecapForm';
 import { useStore } from '../data/store';
-import { blocked } from '../domain/blocking';
-import { timingOf } from '../domain/timing';
-import type { Lesson, Progress } from '../domain/types';
-import { zoneStats } from '../domain/zone';
+import { dayLabel, metricsOf, type Metric } from '../domain/metrics';
+import type { Lesson, Recap } from '../domain/types';
 
 const DAY = 86_400_000;
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -26,124 +27,141 @@ function greeting() {
 
 const TOOL_NAME: Record<string, string> = { '/blocking': 'Blocking Map', '/zone': 'Zone Game', '/review': 'Rep Review' };
 
-function ProgressRow({ p }: { p: Progress }) {
-  const delta = p.to - p.from;
-  const better = p.lowerIsBetter ? delta < 0 : delta > 0;
-  const same = Math.abs(delta) < 10 ** -p.digits / 2;
-  const f = (v: number) => v.toFixed(p.digits);
+function ProgressRow({ m }: { m: Metric }) {
+  const first = m.points[0], last = m.points[m.points.length - 1];
+  const delta = last.value - first.value;
+  const better = m.lowerIsBetter ? delta < 0 : delta > 0;
+  const f = (v: number) => v.toFixed(m.digits);
+  const same = f(first.value) === f(last.value);
   return (
     <div className="prog">
       <div className="grow">
-        <b>{p.label}</b>
-        <div className="li-sub">since {p.since}</div>
+        <b>{m.label}</b>
+        <div className="li-sub">since {dayLabel(first.date)}</div>
       </div>
       <div className="prog-vals num">
-        <span className="from">{f(p.from)}</span>
+        <span className="from">{f(first.value)}</span>
         <span aria-hidden="true">→</span>
-        <b>{f(p.to)}<small>{p.unit}</small></b>
+        <b>{f(last.value)}<small>{m.unit}</small></b>
       </div>
       <span className={`delta ${same ? '' : better ? 'up' : 'down'}`}>
-        {same ? 'Same' : `${delta > 0 ? '+' : '−'}${f(Math.abs(delta))}${p.unit}`}
+        {same ? 'Same' : `${delta > 0 ? '+' : '−'}${f(Math.abs(delta))}${m.unit}`}
       </span>
     </div>
   );
 }
 
 export default function Today() {
-  const { lessons, clips, blockReps, pitches, blockBest, toggleHomework } = useStore();
-  const [checked, setChecked] = useState<Set<number>>(new Set());
+  const store = useStore();
+  const { loaded, catcher, nameOf, clips, add, update, remove: removeItem } = store;
+  const mine = <T extends { catcher: string }>(xs: T[]) => xs.filter((x) => !catcher || x.catcher === catcher);
+  /** The open form: a new or edited plan, or the recap of a lesson. */
+  const [form, setForm] = useState<{ kind: 'plan'; lesson?: Lesson } | { kind: 'recap'; lesson: Lesson } | null>(null);
+  const [toast, setToast] = useState('');
 
-  const { today, last, upcoming, past } = useMemo(() => {
-    const sorted = [...lessons].sort((a, b) => a.start.getTime() - b.start.getTime());
-    const done = sorted.filter((l) => daysFromToday(l.start) < 0);
-    return {
-      today: sorted.find((l) => daysFromToday(l.start) === 0) ?? null,
-      last: [...done].reverse().find((l) => l.recap) ?? null,
-      upcoming: sorted.filter((l) => daysFromToday(l.start) > 0),
-      past: done.reverse(),
-    };
-  }, [lessons]);
-
-  // "Where it was" values are example history from four weeks ago; "now" comes from logged data.
-  const progress: Progress[] = useMemo(() => {
-    const t = clips.map(timingOf).find((x) => x.pop != null);
-    const zs = zoneStats(pitches);
-    const rate = blockReps.length ? blockReps.filter(blocked).length / blockReps.length : 0;
-    const since = dateOf(new Date(Date.now() - 28 * DAY));
-    return [
-      { label: 'Pop time to 2B', unit: 's', from: 2.09, to: t?.pop ?? 2.03, since, lowerIsBetter: true, digits: 2 },
-      { label: 'Exchange', unit: 's', from: 0.82, to: t?.ex ?? 0.78, since, lowerIsBetter: true, digits: 2 },
-      { label: 'Block rate', unit: '%', from: 61, to: Math.round(rate * 100), since, digits: 0 },
-      { label: 'Edge strike rate', unit: '%', from: 28, to: Math.round((zs.edgeRate ?? 0) * 100), since, digits: 0 },
-      { label: 'Gauntlet best', unit: ' pts', from: 11, to: blockBest, since, digits: 0 },
-    ];
-  }, [clips, pitches, blockReps, blockBest]);
-
-  const clipTitle = (id: string) => clips.find((c) => c.id === id)?.title ?? 'Clip';
-  const athlete = today?.catcher ?? last?.catcher ?? 'Athlete';
-  const total = today?.plan.reduce((s, p) => s + p.min, 0) ?? 0;
-  const toggle = (i: number) => setChecked((s) => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; });
+  const lessons = mine(store.lessons); // oldest first
+  const todays = lessons.filter((l) => daysFromToday(l.start) === 0);
+  const upcoming = lessons.filter((l) => daysFromToday(l.start) > 0);
+  const past = lessons.filter((l) => daysFromToday(l.start) < 0).reverse();
+  const last = [...lessons].reverse().find((l) => l.recap && daysFromToday(l.start) <= 0) ?? null;
+  const reviewed = clips.filter((c) => last?.recap?.clipIds.includes(c.id));
   const next = upcoming[0];
+  const progress = metricsOf({ times: mine(store.times), clips: mine(clips), blockReps: mine(store.blockReps), pitches: mine(store.pitches) }).filter((m) => m.points.length > 1);
+
+  const open = (f: NonNullable<typeof form>) => { setForm(f); setToast(''); window.scrollTo({ top: 0 }); };
+  const save = (l: Lesson) => {
+    // Someone may have added a recap while the plan was open; keep theirs.
+    if (form?.lesson) update('lesson', l.id, (cur) => ({ ...l, recap: cur.recap })); else add('lesson', l);
+    setForm(null);
+    const n = daysFromToday(l.start);
+    setToast(n === 0 ? "Lesson plan saved. It's on today's plan." : `Lesson plan saved for ${dateOf(l.start)}.`);
+  };
+  const saveRecap = (id: string, recap: Recap) => { update('lesson', id, (l) => ({ ...l, recap })); setForm(null); setToast('Recap saved.'); };
+  const remove = (l: Lesson) => {
+    if (!confirm(`Remove the ${l.focus.toLowerCase()} lesson on ${dateOf(l.start)} for everyone?`)) return;
+    removeItem('lesson', l.id);
+    setToast('Lesson removed.');
+  };
+  const toggleDrill = (l: Lesson, i: number) => {
+    const done = !l.plan[i].done;
+    update('lesson', l.id, (x) => ({ ...x, plan: x.plan.map((p, j) => (j === i ? { ...p, done } : p)) }));
+  };
+  const toggleHomework = (l: Lesson, i: number) => {
+    const done = !l.recap?.homework[i].done;
+    update('lesson', l.id, (x) => (x.recap ? { ...x, recap: { ...x.recap, homework: x.recap.homework.map((h, j) => (j === i ? { ...h, done } : h)) } } : x));
+  };
+  const actions: Actions = { onEdit: (l) => open({ kind: 'plan', lesson: l }), onRecap: (l) => open({ kind: 'recap', lesson: l }), onRemove: remove };
 
   return (
     <section>
       <div className="hero">
         <div>
           <div className="eyebrow">{dateOf(new Date())}</div>
-          <h1>{greeting()}, {athlete}.</h1>
+          <h1>{greeting()}, Alex.</h1>
           <p>
-            {today
-              ? <>Today is a <b>{today.focus.toLowerCase()}</b> lesson at <b>{timeOf(today.start)}</b> with {today.coach}. Here's the plan.</>
-              : next
-                ? <>No lesson today. Next up: <b>{next.focus.toLowerCase()}</b>, {dateOf(next.start)} at {timeOf(next.start)}.</>
-                : <>No lessons on the schedule yet.</>}
+            {!loaded ? 'Loading…'
+              : todays.length === 1 ? <>Today is a <b>{todays[0].focus.toLowerCase()}</b> lesson at <b>{timeOf(todays[0].start)}</b>{todays[0].catcher && <> for {nameOf(todays[0].catcher)}</>}. Here's the plan.</>
+                : todays.length > 1 ? <>There are <b>{todays.length} lessons</b> today, starting at <b>{timeOf(todays[0].start)}</b>.</>
+                  : next ? <>No lesson today. Next up: <b>{next.focus.toLowerCase()}</b>, {dateOf(next.start)} at {timeOf(next.start)}.</>
+                    : <>No lessons on the schedule yet. Add the first one to get started.</>}
           </p>
         </div>
-        {today && (
-          <div className="hero-meta">
-            <div><span className="eyebrow">Time</span><b>{timeOf(today.start)}</b><small>{today.minutes} min</small></div>
-            <div><span className="eyebrow">Coach</span><b>{today.coach}</b><small>{today.location}</small></div>
-          </div>
-        )}
+        <div className="hero-side">
+          {!form && <button className="btn primary" onClick={() => open({ kind: 'plan' })}>+ New lesson plan</button>}
+          <CatcherFilter />
+        </div>
       </div>
 
+      {form?.kind === 'plan' && <LessonPlanForm key={form.lesson?.id ?? 'new'} initial={form.lesson} onSave={save} onCancel={() => setForm(null)} />}
+      {form?.kind === 'recap' && <RecapForm key={form.lesson.id} lesson={form.lesson} onSave={(r) => saveRecap(form.lesson.id, r)} onCancel={() => setForm(null)} />}
+      {toast && <div className="toast-line" role="status">{toast}</div>}
+
       <div className="today-grid">
-        {/* ---------- Today's plan ---------- */}
-        <div className="panel">
-          <div className="panel-head">
-            <h2>Today's plan</h2>
-            {today && <span className="li-sub num">{checked.size} of {today.plan.length} done · {total} min</span>}
-          </div>
-          {today ? (
-            <>
-              <div className="goal"><span className="eyebrow accent">Goal for today</span><p>{today.goal}</p></div>
+        {/* ---------- Today's plans ---------- */}
+        <div className="side">
+          {todays.length === 0 && (
+            <div className="panel"><div className="panel-head"><h2>Today's plan</h2></div><p className="li-sub m0">{loaded ? 'Nothing planned for today.' : 'Loading…'}</p></div>
+          )}
+          {todays.map((l) => (
+            <div className="panel" key={l.id}>
+              <div className="panel-head">
+                <div>
+                  <h2>{todays.length > 1 ? `${timeOf(l.start)} · ${l.focus}` : "Today's plan"}</h2>
+                  <div className="li-sub">{[timeOf(l.start), `${l.minutes} min`, l.catcher && nameOf(l.catcher), l.coach && `Coach: ${l.coach}`, l.location].filter(Boolean).join(' · ')}</div>
+                </div>
+                <div className="row">
+                  <span className="li-sub num">{l.plan.filter((p) => p.done).length} of {l.plan.length} done</span>
+                  <LessonActions l={l} {...actions} />
+                </div>
+              </div>
+              <div className="goal"><span className="eyebrow accent">Goal</span><p>{l.goal}</p></div>
               <ol className="plan">
-                {today.plan.map((p, i) => (
-                  <li key={i} className={checked.has(i) ? 'done' : ''}>
+                {l.plan.map((p, i) => (
+                  <li key={i} className={p.done ? 'done' : ''}>
                     <label className="plan-check">
-                      <input type="checkbox" checked={checked.has(i)} onChange={() => toggle(i)} aria-label={`Mark ${p.drill} done`} />
+                      <input type="checkbox" checked={!!p.done} onChange={() => toggleDrill(l, i)} aria-label={`Mark ${p.drill} done`} />
                     </label>
                     <div className="grow">
                       <div className="row"><b>{p.drill}</b><span className="chip note">{p.area}</span></div>
                       <div className="li-sub">{p.detail}</div>
-                      {p.to && <Link className="linkbtn" to={p.to}>Open {TOOL_NAME[p.to]} →</Link>}
+                      {p.to && TOOL_NAME[p.to] && <Link className="linkbtn" to={p.to}>Open {TOOL_NAME[p.to]} →</Link>}
                     </div>
                     <span className="plan-min num">{p.min}<small>min</small></span>
                   </li>
                 ))}
               </ol>
-            </>
-          ) : (
-            <p className="li-sub m0">Your coach hasn't posted a plan for today. Check the homework from last session.</p>
-          )}
+            </div>
+          ))}
         </div>
 
         {/* ---------- Improvement ---------- */}
         <div className="side">
           <div className="panel">
-            <div className="panel-head"><h2>What you've improved</h2><span className="eyebrow">Last 4 weeks</span></div>
-            <div className="list">{progress.map((p) => <ProgressRow key={p.label} p={p} />)}</div>
-            <Link className="linkbtn mt" to="/catcher" style={{ display: 'inline-block' }}>See all trends →</Link>
+            <div className="panel-head"><h2>Progress</h2></div>
+            {progress.length
+              ? <div className="list">{progress.map((m) => <ProgressRow key={m.label} m={m} />)}</div>
+              : <p className="li-sub m0">Log times, pitches or blocks on two different days and the change shows up here.</p>}
+            <Link className="linkbtn mt" to="/catcher" style={{ display: 'inline-block' }}>See all numbers →</Link>
           </div>
 
           {last?.recap && last.recap.homework.length > 0 && (
@@ -152,7 +170,7 @@ export default function Today() {
               <div className="list">
                 {last.recap.homework.map((h, i) => (
                   <label key={i} className={`hw ${h.done ? 'done' : ''}`}>
-                    <input type="checkbox" checked={h.done} onChange={() => toggleHomework(last.id, i)} />
+                    <input type="checkbox" checked={h.done} onChange={() => toggleHomework(last, i)} />
                     <span>{h.text}</span>
                   </label>
                 ))}
@@ -168,45 +186,65 @@ export default function Today() {
           <div className="panel-head">
             <div>
               <h2>Last session</h2>
-              <div className="li-sub">{dateOf(last.start)} · {last.focus} · {last.coach}</div>
+              <div className="li-sub">{[dateOf(last.start), last.focus, last.catcher && nameOf(last.catcher), last.coach].filter(Boolean).join(' · ')}</div>
             </div>
             <span className="li-sub">{relDay(last.start)}</span>
           </div>
           <p className="recap-summary">{last.recap.summary}</p>
           <div className="recap-cols">
-            <div>
-              <div className="eyebrow mb">Went well</div>
-              <ul className="ticks good">{last.recap.wins.map((w, i) => <li key={i}>{w}</li>)}</ul>
-            </div>
-            <div>
-              <div className="eyebrow mb">Keep working on</div>
-              <ul className="ticks fix">{last.recap.workOns.map((w, i) => <li key={i}>{w}</li>)}</ul>
-            </div>
-            <div>
-              <div className="eyebrow mb">Clips reviewed</div>
-              <div className="list">
-                {last.recap.clipIds.map((id) => (
-                  <Link key={id} className="clip-link" to={`/review?clip=${encodeURIComponent(id)}`}>
-                    <span className="thumb"><Icon name="play" /></span>
-                    <span className="grow"><b>{clipTitle(id)}</b><span className="li-sub">Watch with coach notes</span></span>
-                  </Link>
-                ))}
+            {last.recap.wins.length > 0 && (
+              <div>
+                <div className="eyebrow mb">Went well</div>
+                <ul className="ticks good">{last.recap.wins.map((w, i) => <li key={i}>{w}</li>)}</ul>
               </div>
-            </div>
+            )}
+            {last.recap.workOns.length > 0 && (
+              <div>
+                <div className="eyebrow mb">Keep working on</div>
+                <ul className="ticks fix">{last.recap.workOns.map((w, i) => <li key={i}>{w}</li>)}</ul>
+              </div>
+            )}
+            {reviewed.length > 0 && (
+              <div>
+                <div className="eyebrow mb">Clips reviewed</div>
+                <div className="list">
+                  {reviewed.map((c) => (
+                    <Link key={c.id} className="clip-link" to={`/review?clip=${encodeURIComponent(c.id)}`}>
+                      <span className="thumb"><Icon name="play" /></span>
+                      <span className="grow"><b>{c.title}</b><span className="li-sub">Watch with coach notes</span></span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
       {/* ---------- Schedule ---------- */}
       <div className="two mt">
-        <LessonList title="Coming up" lessons={upcoming} empty="Nothing scheduled yet." />
-        <LessonList title="Past lessons" lessons={past} empty="No past lessons yet." showRecap />
+        <LessonList title="Coming up" lessons={upcoming} empty="Nothing scheduled yet." {...actions} />
+        <LessonList title="Past lessons" lessons={past} empty="No past lessons yet." showRecap {...actions} />
       </div>
     </section>
   );
 }
 
-function LessonList({ title, lessons, empty, showRecap }: { title: string; lessons: Lesson[]; empty: string; showRecap?: boolean }) {
+interface Actions { onEdit(l: Lesson): void; onRecap(l: Lesson): void; onRemove(l: Lesson): void }
+
+function LessonActions({ l, onEdit, onRecap, onRemove }: { l: Lesson } & Actions) {
+  const what = `${l.focus} lesson on ${dateOf(l.start)}`;
+  return (
+    <div className="row lesson-actions">
+      {daysFromToday(l.start) <= 0 && <button className="btn sm" onClick={() => onRecap(l)} aria-label={`${l.recap ? 'Edit' : 'Add'} recap for ${what}`}>{l.recap ? 'Edit recap' : 'Add recap'}</button>}
+      <button className="btn sm" onClick={() => onEdit(l)} aria-label={`Edit ${what}`}>Edit</button>
+      <button className="btn sm" onClick={() => onRemove(l)} aria-label={`Remove ${what}`}>Remove</button>
+    </div>
+  );
+}
+
+function LessonList({ title, lessons, empty, showRecap, ...actions }: { title: string; lessons: Lesson[]; empty: string; showRecap?: boolean } & Actions) {
+  const { nameOf } = useStore();
   return (
     <div className="panel">
       <div className="panel-head"><h2>{title}</h2><span className="li-sub">{lessons.length}</span></div>
@@ -217,7 +255,9 @@ function LessonList({ title, lessons, empty, showRecap }: { title: string; lesso
               <div className="cal"><span>{l.start.toLocaleDateString(undefined, { month: 'short' })}</span><b className="num">{l.start.getDate()}</b></div>
               <div className="grow">
                 <div className="row"><b>{l.focus}</b><span className="li-sub">{relDay(l.start)} · {timeOf(l.start)}</span></div>
-                <div className="li-sub">{showRecap && l.recap ? l.recap.wins[0] : l.goal}</div>
+                <div className="li-sub">{(showRecap && l.recap?.summary) || l.goal}</div>
+                <div className="li-sub">{[l.catcher && nameOf(l.catcher), `${l.plan.length} drill${l.plan.length === 1 ? '' : 's'}`, `${l.minutes} min`, l.location].filter(Boolean).join(' · ')}</div>
+                <LessonActions l={l} {...actions} />
               </div>
             </div>
           ))}

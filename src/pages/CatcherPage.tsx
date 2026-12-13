@@ -1,12 +1,12 @@
 import { Link } from 'react-router-dom';
+import { CatcherFilter } from '../components/CatcherSelect';
 import { useStore } from '../data/store';
-import { blocked } from '../domain/blocking';
-import { timingOf } from '../domain/timing';
+import { dayLabel, metricsOf } from '../domain/metrics';
 import { NOTE_LABEL } from '../domain/types';
-import { zoneStats } from '../domain/zone';
 import { fmt } from '../lib/format';
 
 function Spark({ data, lowerIsBetter }: { data: number[]; lowerIsBetter?: boolean }) {
+  if (data.length < 2) return null;
   const min = Math.min(...data), max = Math.max(...data), pad = (max - min) * 0.15 || 0.01;
   const X = (i: number) => 4 + i * (192 / (data.length - 1));
   const Y = (v: number) => 36 - ((v - min + pad) / (max - min + 2 * pad)) * 32;
@@ -24,50 +24,71 @@ function Spark({ data, lowerIsBetter }: { data: number[]; lowerIsBetter?: boolea
 }
 
 export default function CatcherPage() {
-  const { clips, blockReps, pitches } = useStore();
-  // Example history for the trend lines; the latest point comes from logged data.
-  const popHist = [2.09, 2.07, 2.08, 2.04, 2.03, 2.01, 1.99];
-  const exHist = [0.82, 0.8, 0.81, 0.78, 0.77, 0.76, 0.75];
-  const latest = clips.map(timingOf).find((t) => t.pop != null);
-  if (latest?.pop) popHist.push(+latest.pop.toFixed(2));
-  if (latest?.ex) exHist.push(+latest.ex.toFixed(2));
-  const rate = blockReps.length ? blockReps.filter(blocked).length / blockReps.length : 0;
-  const zs = zoneStats(pitches);
-  const edge = zs.edgeRate ?? 0;
-  const notes = clips.flatMap((c) => c.notes.filter((n) => n.k !== 'good').map((n) => ({ n, c }))).slice(0, 4);
+  const s = useStore();
+  const { catcher, setCatcher, catchers, nameOf, loaded, update, remove } = s;
+  const mine = <T extends { catcher: string }>(xs: T[]) => xs.filter((x) => !catcher || x.catcher === catcher);
+  const clips = mine(s.clips);
+  const metrics = metricsOf({ times: mine(s.times), clips, blockReps: mine(s.blockReps), pitches: mine(s.pitches) });
+  const notes = clips.flatMap((c) => c.notes.filter((n) => n.k !== 'voice').map((n) => ({ n, c }))).slice(0, 5);
+  const sessions = mine(s.sessionNotes).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt).slice(0, 4);
+  const saved = [...s.clips, ...s.times, ...s.blockReps, ...s.pitches, ...s.sessionNotes, ...s.lessons].filter((x) => x.catcher === catcher).length;
+
+  const rename = () => {
+    const name = window.prompt('New name', nameOf(catcher))?.trim();
+    if (name) update('catcher', catcher, (c) => ({ ...c, name }));
+  };
+  const removeCatcher = () => {
+    if (!confirm(`Remove ${nameOf(catcher)} from the list?${saved ? ` Their ${saved} saved item${saved === 1 ? '' : 's'} will stay, marked "No catcher set".` : ''}`)) return;
+    remove('catcher', catcher);
+    setCatcher('');
+  };
 
   return (
     <section>
       <div className="view-head">
         <div>
-          <div className="eyebrow">5 Tool Performance · Catcher</div>
-          <h1>Sample catcher A</h1>
-          <p>One page, one plan. Numbers update from the Zone Game, Blocking Map and video timing. Earlier weeks in the trend lines are example data.</p>
+          <div className="eyebrow">Catcher</div>
+          <h1>{catcher ? nameOf(catcher) : 'Everyone'}</h1>
+          <p>{loaded && catchers.length === 0
+            ? 'No catchers yet. Add the first one from the Catcher menu.'
+            : 'Numbers come from the Times page, the Zone Game, the Blocking Map and throws timed on video.'}</p>
+        </div>
+        <div className="row">
+          <CatcherFilter />
+          {catcher && <><button className="btn sm" onClick={rename}>Rename</button><button className="btn sm" onClick={removeCatcher}>Remove</button></>}
         </div>
       </div>
       <div className="ov-grid">
-        <div className="tile"><div className="eyebrow">Pop time</div><div className="v num">{popHist[popHist.length - 1].toFixed(2)}<small>s</small></div><div className="sub">Last 8 weeks, from video</div><Spark data={popHist} lowerIsBetter /></div>
-        <div className="tile"><div className="eyebrow">Exchange</div><div className="v num">{exHist[exHist.length - 1].toFixed(2)}<small>s</small></div><div className="sub">Last 8 weeks, from video</div><Spark data={exHist} lowerIsBetter /></div>
-        <div className="tile"><div className="eyebrow">Block rate</div><div className="v num">{Math.round(rate * 100)}<small>%</small></div><div className="sub">{blockReps.length} reps logged</div><Spark data={[0.61, 0.62, 0.64, 0.63, 0.66, 0.67, 0.69, rate]} /></div>
-        <div className="tile"><div className="eyebrow">Edge strike rate</div><div className="v num">{Math.round(edge * 100)}<small>%</small></div><div className="sub">{zs.edgeCount} edge pitches</div><Spark data={[0.28, 0.29, 0.31, 0.3, 0.32, 0.33, 0.34, edge]} /></div>
+        {metrics.map((m) => {
+          const last = m.points[m.points.length - 1];
+          return (
+            <div className="tile" key={m.label}>
+              <div className="eyebrow">{m.label}</div>
+              <div className="v num">{last ? <>{last.value.toFixed(m.digits)}<small>{m.unit}</small></> : '—'}</div>
+              <div className="sub">{last ? `${m.lowerIsBetter ? 'Best on' : 'On'} ${dayLabel(last.date)} · ${m.count} logged` : `No ${m.noun} yet`}</div>
+              <Spark data={m.points.map((p) => p.value)} lowerIsBetter={m.lowerIsBetter} />
+            </div>
+          );
+        })}
       </div>
       <div className="ov-cols">
-        <div className="panel"><div className="panel-head"><h2>This week</h2><span className="eyebrow">Assigned</span></div>
+        <div className="panel"><div className="panel-head"><h2>Session notes</h2><Link className="linkbtn" to="/notes">Add one →</Link></div>
           <div className="list">
-            <div><b>Receiving</b> · Low-away framing<div className="li-sub">Zone Game round × 3 · upload 1 clip</div></div>
-            <div><b>Blocking</b> · Short-hop blocks<div className="li-sub">10-ball gauntlet × 2 · upload 1 clip</div></div>
-            <div><b>Throwing</b> · Exchange reps<div className="li-sub">Film 5 throws to 2B from the side</div></div>
+            {sessions.length === 0 && <p className="li-sub m0">No session notes yet.</p>}
+            {sessions.map((n) => <div key={n.id}><b>{n.type}</b> · {dayLabel(n.date)}<div className="li-sub">{n.thoughts}</div></div>)}
           </div></div>
         <div className="panel"><div className="panel-head"><h2>Latest coach notes</h2></div>
           <div className="list">
+            {notes.length === 0 && <p className="li-sub m0">Notes pinned in Rep Review show up here.</p>}
             {notes.map(({ n, c }, i) => (
               <div key={i}><span className={`chip ${n.k}`}>{NOTE_LABEL[n.k]}</span><div className="mt-sm">{n.text}</div><div className="li-sub">{c.title} · {fmt(n.t)}</div></div>
             ))}
           </div></div>
-        <div className="panel"><div className="panel-head"><h2>Recent clips</h2></div>
+        <div className="panel"><div className="panel-head"><h2>Recent clips</h2><Link className="linkbtn" to="/review">Upload →</Link></div>
           <div className="list">
+            {clips.length === 0 && <p className="li-sub m0">No clips yet.</p>}
             {clips.slice(0, 4).map((c) => (
-              <div key={c.id}><Link className="linkbtn" to={`/review?clip=${encodeURIComponent(c.id)}`}>{c.title}</Link><div className="li-sub">{c.area} · {c.by} upload · {c.notes.length} notes</div></div>
+              <div key={c.id}><Link className="linkbtn" to={`/review?clip=${encodeURIComponent(c.id)}`}>{c.title}</Link><div className="li-sub">{c.area} · {c.by} upload · {c.notes.length} note{c.notes.length === 1 ? '' : 's'}</div></div>
             ))}
           </div></div>
       </div>

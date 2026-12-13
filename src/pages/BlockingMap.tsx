@@ -2,35 +2,42 @@ import { useState } from 'react';
 import { useStore } from '../data/store';
 import { BLOCK_LABEL, BLOCK_POINTS, COLS, GAUNTLET_SIZE, ROWS, blocked, cellRate, weakestCell } from '../domain/blocking';
 import type { BlockOutcome } from '../domain/types';
-import { pct } from '../lib/format';
+import { rounds } from '../domain/metrics';
+import { newId, pct } from '../lib/format';
+import { CatcherFilter } from '../components/CatcherSelect';
 
 const X0 = 30, Y0 = 20, CW = 80, RH = 70;
 
 export default function BlockingMap() {
-  const { blockReps, blockStart, blockBest, setBlock } = useStore();
+  const { blockReps: all, catcher, nameOf, add, remove } = useStore();
+  const blockReps = all.filter((q) => !catcher || q.catcher === catcher);
   const [pending, setPending] = useState<{ c: number; r: number } | null>(null);
   const [toast, setToast] = useState('');
 
-  const g = blockReps.slice(blockStart);
-  const gScore = g.reduce((a, q) => a + BLOCK_POINTS[q.out], 0);
+  const { current: g, score: gScore, best } = rounds(all.filter((q) => q.catcher === catcher), GAUNTLET_SIZE, (q) => BLOCK_POINTS[q.out]);
   const worst = weakestCell(blockReps);
   const rate = blockReps.length ? blockReps.filter(blocked).length / blockReps.length : null;
   const smother = blockReps.length ? blockReps.filter((q) => q.out === 'sm').length / blockReps.length : null;
 
   const log = (out: BlockOutcome) => {
     if (!pending) return;
-    const rep = { ...pending, out };
+    add('block', { ...pending, id: newId(), catcher, at: Date.now(), out });
     setPending(null);
-    const all = [...blockReps, rep];
-    const cur = all.slice(blockStart);
-    if (cur.length >= GAUNTLET_SIZE) {
-      const sc = cur.reduce((a, q) => a + BLOCK_POINTS[q.out], 0);
-      setBlock(() => ({ blockReps: all, blockStart: all.length, blockBest: Math.max(blockBest, sc) }));
-      setToast(`Gauntlet done: ${sc}/${GAUNTLET_SIZE * 2}${sc > blockBest ? '. New best.' : '.'} Next one started.`);
-    } else {
-      setBlock((s) => ({ ...s, blockReps: all }));
-      setToast(`${BLOCK_LABEL[out]}: ${BLOCK_POINTS[out]} point${BLOCK_POINTS[out] === 1 ? '' : 's'}`);
-    }
+    const pts = BLOCK_POINTS[out];
+    if (g.length + 1 >= GAUNTLET_SIZE) {
+      const sc = gScore + pts;
+      setToast(`Gauntlet done: ${sc}/${GAUNTLET_SIZE * 2}${best === null || sc > best ? '. New best.' : '.'} Next one started.`);
+    } else setToast(`${BLOCK_LABEL[out]}: ${pts} point${pts === 1 ? '' : 's'}`);
+  };
+  const undo = () => {
+    if (pending) return setPending(null);
+    const q = g[g.length - 1];
+    if (q) { remove('block', q.id); setToast('Last ball removed.'); }
+  };
+  const clear = () => {
+    if (!confirm(`Delete all ${blockReps.length} blocking reps for ${catcher ? nameOf(catcher) : 'everyone'}? This can't be undone.`)) return;
+    remove('block', ...blockReps.map((q) => q.id));
+    setToast('Reps deleted.');
   };
 
   return (
@@ -41,6 +48,7 @@ export default function BlockingMap() {
           <h1>Blocking Map</h1>
           <p>Tap where the ball hit the dirt, then the result. The map shows which spots the catcher keeps in front and which ones get away.</p>
         </div>
+        <CatcherFilter />
       </div>
       <div className="game">
         <div className="panel zone-card">
@@ -69,7 +77,9 @@ export default function BlockingMap() {
             <button className="btn strike" disabled={!pending} onClick={() => log('sm')}>Smothered (within 3 ft)</button>
             <button className="btn" disabled={!pending} onClick={() => log('rb')}>Blocked, kicked away</button>
             <button className="btn ball" disabled={!pending} onClick={() => log('pb')}>Got by</button>
+            <button className="btn" onClick={undo}>Undo last</button>
           </div>
+          {!catcher && <p className="li-sub m0">Pick a catcher at the top so these reps count toward their numbers.</p>}
           <div className="toast" role="status">{toast}</div>
         </div>
         <div className="side">
@@ -78,7 +88,7 @@ export default function BlockingMap() {
             <div className="progress mb"><b style={{ width: `${(g.length / GAUNTLET_SIZE) * 100}%` }} /></div>
             <div className="stats">
               <div className="stat"><div className="k">Score / {GAUNTLET_SIZE * 2}</div><div className="v num">{gScore}</div></div>
-              <div className="stat"><div className="k">Best</div><div className="v num">{blockBest}</div></div>
+              <div className="stat"><div className="k">Best</div><div className="v num">{best ?? '—'}</div></div>
             </div>
             <div className="reps mt">
               {g.length === 0 && <span className="li-sub">Tap a spot in the dirt to log the first ball.</span>}
@@ -91,7 +101,8 @@ export default function BlockingMap() {
               <div className="stat"><div className="k">Block rate</div><div className="v num">{pct(rate)}</div></div>
               <div className="stat"><div className="k">Smother rate</div><div className="v num">{pct(smother)}</div></div>
             </div>
-            {worst && <p className="li-sub mt">Weakest spot: {COLS[worst.c].toLowerCase()}, {ROWS[worst.r].toLowerCase()} ({Math.round(worst.rate * 100)}%). Good target for next week's drill.</p>}
+            {worst && <p className="li-sub mt">Weakest spot: {COLS[worst.c].toLowerCase()}, {ROWS[worst.r].toLowerCase()} ({Math.round(worst.rate * 100)}%). Good target for the next lesson.</p>}
+            {blockReps.length > 0 && <button className="btn sm mt" onClick={clear}>Delete these reps</button>}
           </div>
           <div className="panel">
             <h2 className="mb">Scoring</h2>

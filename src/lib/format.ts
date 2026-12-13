@@ -8,19 +8,13 @@ export function fmt(t: number): string {
 
 export const pct = (v: number | null) => (v == null ? '—' : `${Math.round(v * 100)}%`);
 
-export const today = () => new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+/** Nov 14 */
+export const shortDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
-export const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
-
-/** Deterministic random numbers so sample data looks the same on every load. */
-export function seeded(seed: number) {
-  let s = seed;
-  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  const gauss = () => {
-    let u = 0, v = 0;
-    while (!u) u = rnd();
-    while (!v) v = rnd();
-    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-  };
-  return { rnd, gauss };
+/** A date as YYYY-MM-DD in local time (toISOString would roll over to tomorrow in the evening). */
+export function localDate(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+export const fromLocalDate = (s: string) => new Date(`${s}T00:00`);
+
+export const newId = () => crypto.randomUUID();

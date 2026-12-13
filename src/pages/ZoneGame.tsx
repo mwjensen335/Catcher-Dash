@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useStore } from '../data/store';
 import type { Pitch } from '../domain/types';
 import { BAND, BALL_R, BOT, HALF, REGION_LABEL, ROUND_SIZE, TOP, parseTrackman, points, region, zoneStats } from '../domain/zone';
-import { pct } from '../lib/format';
+import { rounds } from '../domain/metrics';
+import { newId, pct } from '../lib/format';
+import { CatcherFilter } from '../components/CatcherSelect';
 import { Icon } from '../components/Icon';
 
 // SVG coordinates: 100 px per foot, x centred at 150, y = 0.85 ft at the bottom (345 px).
@@ -13,14 +15,16 @@ const IY = (py: number) => 0.85 + (345 - py) / 100;
 const CELL = 0.25;
 
 export default function ZoneGame() {
-  const { pitches, zoneRoundStart, zoneBest, setZone } = useStore();
+  const { pitches: all, catcher, nameOf, add, remove } = useStore();
+  const pitches = all.filter((p) => !catcher || p.catcher === catcher);
   const [pending, setPending] = useState<{ x: number; y: number } | null>(null);
   const [mode, setMode] = useState<'pitches' | 'heat'>('pitches');
   const [toast, setToast] = useState('');
   const svgRef = useRef<SVGSVGElement>(null);
 
-  const round = pitches.slice(zoneRoundStart);
-  const roundScore = round.reduce((a, p) => a + points(p), 0);
+  // Rounds count the pitches called here, not TrackMan imports.
+  const { current: round, score: roundScore, best } = rounds(all.filter((p) => p.src === 'coach' && p.catcher === catcher), ROUND_SIZE, points);
+  const roundIds = new Set(round.map((p) => p.id));
   const stats = zoneStats(pitches);
 
   const onZoneClick = (e: MouseEvent<SVGSVGElement>) => {
@@ -32,32 +36,34 @@ export default function ZoneGame() {
 
   const call = (c: 'S' | 'B') => {
     if (!pending) return;
-    const p: Pitch = { ...pending, call: c, src: 'coach' };
+    const p: Pitch = { ...pending, id: newId(), catcher, at: Date.now(), call: c, src: 'coach' };
     setPending(null);
+    add('pitch', p);
     const v = points(p);
-    const all = [...pitches, p];
-    const r = all.slice(zoneRoundStart);
-    if (r.length >= ROUND_SIZE) {
-      const sc = r.reduce((a, q) => a + points(q), 0);
-      setZone(() => ({ pitches: all, zoneRoundStart: all.length, zoneBest: Math.max(zoneBest, sc) }));
-      setToast(`Round done: ${sc} points${sc > zoneBest ? '. New personal best.' : '.'} Next round started.`);
-    } else {
-      setZone((z) => ({ ...z, pitches: all }));
-      setToast(`${c === 'S' ? 'Strike' : 'Ball'} ${REGION_LABEL[region(p)]}: ${v > 0 ? '+' : ''}${v}`);
-    }
+    if (round.length + 1 >= ROUND_SIZE) {
+      const sc = roundScore + v;
+      setToast(`Round done: ${sc} points${best === null || sc > best ? '. New personal best.' : '.'} Next round started.`);
+    } else setToast(`${c === 'S' ? 'Strike' : 'Ball'} ${REGION_LABEL[region(p)]}: ${v > 0 ? '+' : ''}${v}`);
   };
 
   const undo = () => {
     if (pending) return setPending(null);
-    setZone((z) => (z.pitches.length > z.zoneRoundStart ? { ...z, pitches: z.pitches.slice(0, -1) } : z));
+    const p = round[round.length - 1];
+    if (p) { remove('pitch', p.id); setToast('Last pitch removed.'); }
+  };
+  const clear = () => {
+    if (!confirm(`Delete all ${pitches.length} pitches for ${catcher ? nameOf(catcher) : 'everyone'}? This can't be undone.`)) return;
+    remove('pitch', ...pitches.map((p) => p.id));
+    setToast('Pitches deleted.');
   };
 
   const importCsv = async (f: File | undefined) => {
     if (!f) return;
     const res = parseTrackman(await f.text());
     if ('error' in res) return setToast(res.error);
-    setZone((z) => { const all = [...z.pitches, ...res.pitches]; return { ...z, pitches: all, zoneRoundStart: all.length }; });
-    setToast(`Imported ${res.pitches.length} called pitches from ${res.rows} TrackMan rows.`);
+    const at = Date.now();
+    add('pitch', ...res.pitches.map((p) => ({ ...p, id: newId(), catcher, at })));
+    setToast(`Imported ${res.pitches.length} called pitches${catcher ? ` for ${nameOf(catcher)}` : ''} from ${res.rows} TrackMan rows.`);
   };
 
   const callRef = useRef(call); callRef.current = call;
@@ -100,8 +106,9 @@ export default function ZoneGame() {
           <h1>Zone Game</h1>
           <p>Every pitch goes on the zone. Tap where it crossed, then log the call. Points come from the edges: steal strikes off the plate and don't give back strikes on it.</p>
         </div>
+        <div className="row"><CatcherFilter />
         <label className="btn filebtn"><Icon name="upload" />Import TrackMan CSV
-          <input type="file" accept=".csv,text/csv" aria-label="Import TrackMan CSV" onChange={(e) => { importCsv(e.target.files?.[0]); e.target.value = ''; }} /></label>
+          <input type="file" accept=".csv,text/csv" aria-label="Import TrackMan CSV" onChange={(e) => { importCsv(e.target.files?.[0]); e.target.value = ''; }} /></label></div>
       </div>
       <div className="game">
         <div className="panel zone-card">
@@ -131,12 +138,12 @@ export default function ZoneGame() {
             <path d={`M${ZX(-0.708)} 352 H${ZX(0.708)} L${ZX(0.708)} 358 L150 364 L${ZX(-0.708)} 358Z`} fill="var(--line)" />
             <text x={bx2 + 4} y={by1 + 10} fontSize={9} fill="var(--warn)" className="mono">EDGE</text>
             <text x={10} y={18} fontSize={9} fill="var(--muted)" className="mono">CATCHER'S VIEW</text>
-            {mode === 'pitches' && pitches.map((p, i) => {
-              const inRound = i >= zoneRoundStart, r = inRound ? 6 : 4.2;
+            {mode === 'pitches' && pitches.map((p) => {
+              const inRound = roundIds.has(p.id), r = inRound ? 6 : 4.2;
               const col = p.call === 'S' ? 'var(--good)' : 'var(--bad)';
               return p.call === 'S'
-                ? <circle key={i} cx={ZX(p.x)} cy={ZY(p.y)} r={r} fill={col} fillOpacity={inRound ? 0.95 : 0.55} stroke="var(--surface)" strokeWidth={inRound ? 1.5 : 0.6} />
-                : <circle key={i} cx={ZX(p.x)} cy={ZY(p.y)} r={r - 0.8} fill="var(--surface)" fillOpacity={0.3} stroke={col} strokeOpacity={inRound ? 1 : 0.6} strokeWidth={inRound ? 2 : 1.3} />;
+                ? <circle key={p.id} cx={ZX(p.x)} cy={ZY(p.y)} r={r} fill={col} fillOpacity={inRound ? 0.95 : 0.55} stroke="var(--surface)" strokeWidth={inRound ? 1.5 : 0.6} />
+                : <circle key={p.id} cx={ZX(p.x)} cy={ZY(p.y)} r={r - 0.8} fill="var(--surface)" fillOpacity={0.3} stroke={col} strokeOpacity={inRound ? 1 : 0.6} strokeWidth={inRound ? 2 : 1.3} />;
             })}
             {pending && <>
               <circle className="pulse" cx={ZX(pending.x)} cy={ZY(pending.y)} r={8} fill="none" stroke="var(--accent)" strokeWidth={3} />
@@ -148,6 +155,7 @@ export default function ZoneGame() {
             <button className="btn ball" disabled={!pending} onClick={() => call('B')}>Called ball <span className="eyebrow">B</span></button>
             <button className="btn" onClick={undo}>Undo last</button>
           </div>
+          {!catcher && <p className="li-sub m0">Pick a catcher at the top so these pitches count toward their numbers.</p>}
           <div className="toast" role="status">{toast}</div>
         </div>
 
@@ -157,7 +165,7 @@ export default function ZoneGame() {
             <div className="progress mb"><b style={{ width: `${Math.min(100, (round.length / ROUND_SIZE) * 100)}%` }} /></div>
             <div className="stats">
               <div className="stat"><div className="k">Round score</div><div className="v num">{roundScore}</div></div>
-              <div className="stat"><div className="k">Personal best</div><div className="v num">{zoneBest}</div></div>
+              <div className="stat"><div className="k">Personal best</div><div className="v num">{best ?? '—'}</div></div>
             </div>
             <div className="reps mt">
               {round.length === 0 && <span className="li-sub">Tap the zone to log the first pitch.</span>}
@@ -172,6 +180,7 @@ export default function ZoneGame() {
               <div className="stat"><div className="k">Edge strike %</div><div className="v num">{pct(stats.edgeRate)}</div></div>
               <div className="stat"><div className="k">Heart strike %</div><div className="v num">{pct(stats.heartRate)}</div></div>
             </div>
+            {pitches.length > 0 && <button className="btn sm mt" onClick={clear}>Delete these pitches</button>}
           </div>
           <div className="panel">
             <h2 className="mb">Scoring</h2>
