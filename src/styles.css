@@ -22,6 +22,13 @@
 * { box-sizing: border-box }
 html, body { margin: 0; min-height: 100% }
 body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14px; line-height: 1.45 }
+/* 5 Tool mark, staggered behind everything. Used as a mask so it takes the theme's ink colour in light and dark. */
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--ink); opacity: .045;
+  -webkit-mask: url("../images/5tool-pattern.png") 0 0 / 180px 180px;
+  mask: url("../images/5tool-pattern.png") 0 0 / 180px 180px;
+}
 button, input, select, textarea { font: inherit; color: inherit }
 button { cursor: pointer }
 [hidden] { display: none !important }
