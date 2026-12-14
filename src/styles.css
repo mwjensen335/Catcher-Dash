@@ -65,6 +65,14 @@ main { min-width: 0; padding: 22px max(24px, env(safe-area-inset-right, 0px)) 40
 .view-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; margin-bottom: 18px }
 .view-head h1 { font-size: clamp(28px, 3.4vw, 38px) }
 .view-head p { margin: 6px 0 0; color: var(--muted); max-width: 62ch }
+/* 5 Tool logo beside the title on every page; takes the header's text colour */
+.view-head, .hero { --logo: 92px }
+.view-head > div:first-child, .hero > div:first-child { position: relative; flex: 1 1 min(100%, 440px); min-width: 0; min-height: var(--logo); padding-left: calc(var(--logo) + 20px) }
+.view-head > div:first-child::before, .hero > div:first-child::before {
+  content: ""; position: absolute; left: 0; top: 0; width: var(--logo); height: var(--logo); background: currentColor;
+  -webkit-mask: url("../images/5tool-mark.png") center / contain no-repeat;
+  mask: url("../images/5tool-mark.png") center / contain no-repeat;
+}
 
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0 }
 .panel.tight { padding: 12px }
@@ -289,6 +297,8 @@ input[type=range].scrub { width: 100%; accent-color: var(--accent) }
 @media (max-width: 560px) {
   .ov-cols, .pipe, .two, .recap-cols { grid-template-columns: 1fr }
   .hero { padding: 18px 16px }
+  .view-head, .hero { --logo: 60px }
+  .view-head > div:first-child, .hero > div:first-child { padding-left: calc(var(--logo) + 14px) }
   .hero-meta > div { min-width: 0; flex: 1 }
   .prog { flex-wrap: wrap }
   .stat .v { font-size: 22px }
